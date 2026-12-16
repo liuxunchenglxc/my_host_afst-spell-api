@@ -6,8 +6,10 @@ from random import choices, choice, seed
 from typing import Dict, List
 from pypinyin import lazy_pinyin
 import re
-from functools import lru_cache
 import time
+from dotenv import load_dotenv
+
+load_dotenv()
 
 def sha256(data: str | bytes) -> str:
     if isinstance(data, str):
