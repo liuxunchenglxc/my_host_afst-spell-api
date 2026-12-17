@@ -372,7 +372,7 @@ class UIDSpellRequest(BaseModel):
     word_len: int = 3
     word_end: str = " "
     line_len: int = 4
-    line_end: str = "\\n\\n"
+    line_end: str = "\n\n"
 
 
 @app.post(
@@ -498,7 +498,7 @@ def post_spell_by_uid_list(payload: UIDSpellRequest):
             payload.line_len,
             payload.line_end,
         )
-        return spell_en + "\\n\\n汉音：\\n\\n" + spell_cn
+        return spell_en + "\n\n汉音：\n\n" + spell_cn
     return {"error": "Not support language"}
 
 @app.get(
