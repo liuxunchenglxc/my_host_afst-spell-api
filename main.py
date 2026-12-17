@@ -10,9 +10,10 @@ from pypinyin import lazy_pinyin
 import re
 import time
 from dotenv import load_dotenv
-from collections_store import public_collections, CollectionStoreError
 
 load_dotenv()
+
+from collections_store import public_collections, CollectionStoreError
 
 def sha256(data: str | bytes) -> str:
     if isinstance(data, str):
