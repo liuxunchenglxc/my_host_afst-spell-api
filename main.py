@@ -1,4 +1,6 @@
-from fastapi import FastAPI, Body, Path, Query, HTTPException
+from fastapi import FastAPI, Body, Path, Query, HTTPException, Header
+from pydantic import BaseModel
+import hmac
 import os
 from personal_store import PersonalStore
 import hashlib
@@ -8,6 +10,7 @@ from pypinyin import lazy_pinyin
 import re
 import time
 from dotenv import load_dotenv
+from collections_store import public_collections, CollectionStoreError
 
 load_dotenv()
 
@@ -356,6 +359,43 @@ def get_list_by_uid_list(uid_list: List[str] = Query(description="uid的列表")
     else:
         return {"error": "Not support language"}
 
+
+class UIDListRequest(BaseModel):
+    uid_list: List[str]
+    lang: str = "cn"
+
+
+class UIDSpellRequest(BaseModel):
+    uid_list: List[str]
+    lang: str = "cn"
+    spell_len: int = 36
+    word_len: int = 3
+    word_end: str = " "
+    line_len: int = 4
+    line_end: str = "\\n\\n"
+
+
+@app.post(
+    "/get_list_by_uid_list",
+    summary="通过 JSON 请求体批量获取肯定句",
+    description="与旧 GET 接口返回相同数据；UID 列表放在 JSON 请求体中，不占用 URL 查询参数。",
+)
+def post_list_by_uid_list(payload: UIDListRequest):
+    update_innertune()
+    if payload.lang not in ["en", "cn"]:
+        return {"error": "Not support language"}
+    res = []
+    for uid in payload.uid_list:
+        url = uids[uid]
+        item = innertune_list_analysis[url]
+        res.append({
+            "uid": uid,
+            "title": item[f"title_{payload.lang}"],
+            "intro": item[f"intro_{payload.lang}"],
+            "core_sentence": item[f"core_sentence_{payload.lang}"],
+        })
+    return res
+
 @app.get(
         "/get_spell_by_uid",
         summary="依据uid获取指定肯定句列表对应的咒语",
@@ -427,6 +467,39 @@ def get_spell_by_uid_list(uid_list: list[str] = Query(description="uid的列表"
         return spell_en + "\n\n汉音：\n\n" + spell_cn
     else:
         return {"error": "Not support language"}
+
+
+@app.post(
+    "/get_spell_by_uid_list",
+    summary="通过 JSON 请求体生成肯定句集合对应的咒语",
+    description="与旧 GET 接口使用相同的生成算法和两小时随机周期；UID 列表放在 JSON 请求体中。",
+)
+def post_spell_by_uid_list(payload: UIDSpellRequest):
+    sc = int(time.time() / 7200)
+    seed(sc)
+    update_innertune()
+    sentences = get_sentences_by_uid_list(payload.uid_list)
+    spell_units = text_to_spell_units("".join(sentences))
+    spell_units = random_spell(spell_units, payload.spell_len)
+    spell_en = form_spell_en(
+        spell_units,
+        payload.word_len,
+        payload.word_end,
+        payload.line_len,
+        payload.line_end,
+    )
+    if payload.lang == "en":
+        return spell_en
+    elif payload.lang == "cn":
+        spell_cn = form_spell_cn(
+            spell_en,
+            payload.word_len,
+            payload.word_end,
+            payload.line_len,
+            payload.line_end,
+        )
+        return spell_en + "\\n\\n汉音：\\n\\n" + spell_cn
+    return {"error": "Not support language"}
 
 @app.get(
         "/get_neighbors_by_uid",
@@ -560,3 +633,133 @@ def get_cls(cls_key_1: str = Query("root", description="一级分类key，默认
         res = innertune_cls[cls_key_1][cls_key_2]["uids"]
         
     return res
+
+# Public collections ---------------------------------------------------------
+
+class PublicCollectionRequest(BaseModel):
+    name: str
+    description: str = ""
+    uid_list: List[str]
+
+
+def require_collection_token(authorization: str | None = Header(default=None)):
+    expected = os.environ.get("COLLECTIONS_TOKEN", "")
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="公开集合管理未配置：请在服务环境中设置 COLLECTIONS_TOKEN。",
+        )
+    scheme, separator, supplied = (authorization or "").partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not hmac.compare_digest(supplied.strip(), expected)
+    ):
+        raise HTTPException(status_code=401, detail="管理 Token 无效。")
+
+
+def normalize_public_collection(payload: PublicCollectionRequest):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="集合名称不能为空。")
+    description = payload.description.strip()
+    uid_list = list(dict.fromkeys(payload.uid_list))
+    if not uid_list:
+        raise HTTPException(status_code=422, detail="集合至少需要包含一条肯定句。")
+    invalid = [uid for uid in uid_list if uid not in uids]
+    if invalid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"集合包含 {len(invalid)} 个无效 UID。",
+        )
+    return name, description, uid_list
+
+
+def call_collection_store(operation, *args):
+    try:
+        return operation(*args)
+    except CollectionStoreError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=f"公开集合存储暂时不可用：{error}",
+        ) from error
+
+
+@app.get(
+    "/collections",
+    summary="列出公开肯定句集合",
+    description="公开读取集合目录，不需要管理 Token。",
+)
+def list_public_collections():
+    return call_collection_store(public_collections.list_collections)
+
+
+@app.get(
+    "/collections/{collection_id}",
+    summary="获取公开肯定句集合",
+    description="公开读取指定集合及其 UID 列表，不需要管理 Token。",
+)
+def get_public_collection(collection_id: str):
+    result = call_collection_store(public_collections.get_collection, collection_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="集合不存在。")
+    return result
+
+
+@app.post(
+    "/collections",
+    summary="创建公开肯定句集合",
+    description="需要 Authorization: Bearer <COLLECTIONS_TOKEN>。",
+)
+def create_public_collection(
+    payload: PublicCollectionRequest,
+    _authorized: None = __import__("fastapi").Depends(require_collection_token),
+):
+    name, description, uid_list = normalize_public_collection(payload)
+    return call_collection_store(
+        public_collections.create_collection,
+        name,
+        description,
+        uid_list,
+    )
+
+
+@app.put(
+    "/collections/{collection_id}",
+    summary="更新公开肯定句集合",
+    description="需要 Authorization: Bearer <COLLECTIONS_TOKEN>。",
+)
+def update_public_collection(
+    collection_id: str,
+    payload: PublicCollectionRequest,
+    _authorized: None = __import__("fastapi").Depends(require_collection_token),
+):
+    name, description, uid_list = normalize_public_collection(payload)
+    result = call_collection_store(
+        public_collections.update_collection,
+        collection_id,
+        name,
+        description,
+        uid_list,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="集合不存在。")
+    return result
+
+
+@app.delete(
+    "/collections/{collection_id}",
+    summary="删除公开肯定句集合",
+    description="需要 Authorization: Bearer <COLLECTIONS_TOKEN>。",
+)
+def delete_public_collection(
+    collection_id: str,
+    _authorized: None = __import__("fastapi").Depends(require_collection_token),
+):
+    deleted = call_collection_store(
+        public_collections.delete_collection,
+        collection_id,
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="集合不存在。")
+    return {"ok": True, "id": collection_id}
