@@ -208,12 +208,11 @@ class SurrealCollectionStore:
         results = self._query(
             """
             UPDATE type::record("public_collections", $id)
-            MERGE {
-              name: $name,
-              description: $description,
-              uidsJson: $uids_json,
-              updatedAt: <int> $now
-            }
+            SET
+              name = $name,
+              description = $description,
+              uidsJson = $uids_json,
+              updatedAt = <int> $now
             RETURN AFTER;
             """,
             {
