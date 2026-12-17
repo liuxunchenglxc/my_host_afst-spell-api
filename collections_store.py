@@ -120,19 +120,40 @@ class SurrealCollectionStore:
 
     @staticmethod
     def _decode(row: dict[str, Any], include_uids: bool) -> dict[str, Any]:
-        raw_uids = row.get("uidsJson", "[]")
-        try:
-            uid_list = json.loads(raw_uids) if isinstance(raw_uids, str) else []
-        except json.JSONDecodeError:
+        raw_uids = row.get("uidsJson", row.get("uids", []))
+        if isinstance(raw_uids, str):
+            try:
+                uid_list = json.loads(raw_uids)
+            except json.JSONDecodeError:
+                uid_list = []
+        elif isinstance(raw_uids, list):
+            # SurrealDB may return a JSON-bound value as a native array.
+            uid_list = raw_uids
+        else:
             uid_list = []
+
         if not isinstance(uid_list, list):
             uid_list = []
+        uid_list = [
+            uid for uid in uid_list
+            if isinstance(uid, str) and uid
+        ]
+
+        stored_count = row.get("uidCount")
+        uid_count = (
+            stored_count
+            if isinstance(stored_count, int) and stored_count >= 0
+            else len(uid_list)
+        )
+        # The actual UID data is authoritative when it is present.
+        if uid_list:
+            uid_count = len(uid_list)
 
         value = {
             "id": str(row.get("collectionId", "")),
             "name": str(row.get("name", "")),
             "description": str(row.get("description", "")),
-            "uid_count": len(uid_list),
+            "uid_count": uid_count,
             "created_at": row.get("createdAt"),
             "updated_at": row.get("updatedAt"),
         }
@@ -179,6 +200,7 @@ class SurrealCollectionStore:
               name: $name,
               description: $description,
               uidsJson: $uids_json,
+              uidCount: <int> $uid_count,
               createdAt: <int> $now,
               updatedAt: <int> $now
             };
@@ -188,6 +210,7 @@ class SurrealCollectionStore:
                 "name": name,
                 "description": description,
                 "uids_json": json.dumps(uid_list, ensure_ascii=False),
+                "uid_count": len(uid_list),
                 "now": now,
             },
         )
@@ -212,6 +235,7 @@ class SurrealCollectionStore:
               name = $name,
               description = $description,
               uidsJson = $uids_json,
+              uidCount = <int> $uid_count,
               updatedAt = <int> $now
             RETURN AFTER;
             """,
@@ -220,6 +244,7 @@ class SurrealCollectionStore:
                 "name": name,
                 "description": description,
                 "uids_json": json.dumps(uid_list, ensure_ascii=False),
+                "uid_count": len(uid_list),
                 "now": now,
             },
         )
