@@ -170,7 +170,7 @@ class SurrealCollectionStore:
         uid_list: list[str],
     ) -> dict[str, Any]:
         self.ensure_ready()
-        collection_id = secrets.token_urlsafe(12)
+        collection_id = secrets.token_urlsafe(16)
         now = int(time.time() * 1000)
         self._query(
             """
