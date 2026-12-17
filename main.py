@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Body, Path, Query, HTTPException, Header
+from fastapi import FastAPI, Body, Path, Query, HTTPException, Header, Depends
 from pydantic import BaseModel
 import hmac
 import os
@@ -713,7 +713,7 @@ def get_public_collection(collection_id: str):
 )
 def create_public_collection(
     payload: PublicCollectionRequest,
-    _authorized: None = __import__("fastapi").Depends(require_collection_token),
+    _authorized: None = Depends(require_collection_token),
 ):
     name, description, uid_list = normalize_public_collection(payload)
     return call_collection_store(
