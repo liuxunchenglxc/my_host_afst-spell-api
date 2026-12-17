@@ -733,7 +733,7 @@ def create_public_collection(
 def update_public_collection(
     collection_id: str,
     payload: PublicCollectionRequest,
-    _authorized: None = __import__("fastapi").Depends(require_collection_token),
+    _authorized: None = Depends(require_collection_token),
 ):
     name, description, uid_list = normalize_public_collection(payload)
     result = call_collection_store(
@@ -755,7 +755,7 @@ def update_public_collection(
 )
 def delete_public_collection(
     collection_id: str,
-    _authorized: None = __import__("fastapi").Depends(require_collection_token),
+    _authorized: None = Depends(require_collection_token),
 ):
     deleted = call_collection_store(
         public_collections.delete_collection,
